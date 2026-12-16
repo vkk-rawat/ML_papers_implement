@@ -31,6 +31,25 @@ def copy_attention(ours: MultiHeadAttention, reference: nn.MultiheadAttention) -
             reference.out_proj.bias.zero_()
 
 
+def give_same_weights(ours, reference) -> None:
+    """Copy the weights of our encoder or decoder layer into PyTorch's layer.
+
+    Every LayerNorm first gets its own random weights.  Fresh LayerNorms are all alike, so
+    without this a layer that used the wrong one would go unnoticed.
+    """
+    copy_attention(ours.self_attn, reference.self_attn)
+    if hasattr(ours, "cross_attn"):
+        copy_attention(ours.cross_attn, reference.multihead_attn)
+    reference.linear1.load_state_dict(ours.ff[0].state_dict())
+    reference.linear2.load_state_dict(ours.ff[2].state_dict())
+    for name in ("norm1", "norm2", "norm3"):
+        if hasattr(ours, name):
+            norm = getattr(ours, name)
+            nn.init.normal_(norm.weight, 1.0, 0.3)
+            nn.init.normal_(norm.bias, 0.0, 0.3)
+            getattr(reference, name).load_state_dict(norm.state_dict())
+
+
 def padding(batch: int, length: int) -> torch.Tensor:
     """A [batch, length] mask, True = real token.  The ends of sequences 0 and 2 are padding."""
     keep = torch.ones(batch, length, dtype=torch.bool)
@@ -85,9 +104,7 @@ def test_encoder_layer_matches_pytorch():
     d, h, d_ff = 16, 4, 32
     ours = EncoderLayer(d, h, d_ff, dropout=0.0)
     reference = nn.TransformerEncoderLayer(d, h, d_ff, dropout=0.0, batch_first=True)
-    copy_attention(ours.self_attn, reference.self_attn)
-    reference.linear1.load_state_dict(ours.ff[0].state_dict())
-    reference.linear2.load_state_dict(ours.ff[2].state_dict())
+    give_same_weights(ours, reference)
     x, keep = torch.randn(3, 7, d), padding(3, 7)
 
     out = ours(x, keep[:, None, None, :])
@@ -100,10 +117,7 @@ def test_decoder_layer_matches_pytorch():
     d, h, d_ff = 16, 4, 32
     ours = DecoderLayer(d, h, d_ff, dropout=0.0)
     reference = nn.TransformerDecoderLayer(d, h, d_ff, dropout=0.0, batch_first=True)
-    copy_attention(ours.self_attn, reference.self_attn)
-    copy_attention(ours.cross_attn, reference.multihead_attn)
-    reference.linear1.load_state_dict(ours.ff[0].state_dict())
-    reference.linear2.load_state_dict(ours.ff[2].state_dict())
+    give_same_weights(ours, reference)
     x, memory, keep = torch.randn(3, 5, d), torch.randn(3, 7, d), padding(3, 7)
     no_peek = torch.tril(torch.ones(5, 5, dtype=torch.bool))   # position i sees positions <= i
 
@@ -137,12 +151,27 @@ def test_shifting_a_position_is_a_linear_map():
     assert torch.allclose(pe[:-k] @ rotation.T, pe[k:], atol=1e-4)    # the same matrix for every pos
 
 
-def test_input_is_scaled_embedding_plus_position():
-    """Sections 3.4 and 3.5: what enters the first layer is  embedding * sqrt(d_model) + PE."""
+def test_both_stacks_get_scaled_embedding_plus_position():
+    """Sections 3.4 and 3.5: what enters the first layer of each stack is  embedding * sqrt(d_model) + PE."""
     model = tiny_model()                                       # d_model = 32, no dropout
-    ids = torch.randint(3, 20, (2, 6))
-    expected = model.tgt_embed(ids) * math.sqrt(32) + model.pos.pe[:6]
-    assert torch.allclose(model.embed(model.tgt_embed, ids), expected, atol=1e-6)
+    seen = {}
+    model.encoder[0].register_forward_pre_hook(lambda module, args: seen.update(encoder=args[0]))
+    model.decoder[0].register_forward_pre_hook(lambda module, args: seen.update(decoder=args[0]))
+    src, tgt = torch.randint(3, 20, (2, 6)), torch.randint(3, 20, (2, 8))
+    model(src, tgt)
+    assert torch.allclose(seen["encoder"], model.src_embed(src) * math.sqrt(32) + model.pos.pe[:6], atol=1e-6)
+    assert torch.allclose(seen["decoder"], model.tgt_embed(tgt) * math.sqrt(32) + model.pos.pe[:8], atol=1e-6)
+
+
+def test_every_layer_of_both_stacks_is_used():
+    """Section 3.1: each stack runs all of its N layers, in order."""
+    model = tiny_model()                                       # 2 encoder layers and 2 decoder layers
+    layers = [*model.encoder, *model.decoder]
+    used = []
+    for layer in layers:
+        layer.register_forward_hook(lambda module, args, output: used.append(module))
+    model(torch.randint(3, 20, (2, 6)), torch.randint(3, 20, (2, 8)))
+    assert len(used) == 4 and all(a is b for a, b in zip(used, layers))
 
 
 # ------------------------------------------------------------------- the model (Figure 1)
@@ -163,10 +192,11 @@ def test_decoder_cannot_see_the_future():
     assert not torch.allclose(before[:, 5:], after[:, 5:], atol=1e-3)
 
 
-def test_source_padding_changes_nothing():
-    model = tiny_model()
-    src, tgt = torch.randint(3, 20, (2, 6)), torch.randint(3, 20, (2, 5))
-    padded = torch.cat([src, torch.zeros(2, 4, dtype=torch.long)], dim=1)    # 4 PAD tokens at the end
+@pytest.mark.parametrize("pad_id", [0, 5])
+def test_source_padding_changes_nothing(pad_id):
+    model = tiny_model(pad_id=pad_id)
+    src, tgt = torch.randint(6, 20, (2, 6)), torch.randint(6, 20, (2, 5))
+    padded = torch.cat([src, torch.full((2, 4), pad_id)], dim=1)             # 4 PAD tokens at the end
     assert torch.allclose(model(src, tgt), model(padded, tgt), atol=1e-5)
 
 
@@ -192,12 +222,27 @@ def test_parameter_count_matches_table_3(config, paper_millions, our_millions):
     assert abs(millions - paper_millions) / paper_millions < 0.05        # within 5% of the paper's number
 
 
-def test_greedy_decode():
-    model = tiny_model()
-    model.train()
-    out = model.greedy_decode(torch.randint(3, 20, (4, 6)), bos_id=1, eos_id=2, max_len=9)
-    assert out.shape[0] == 4 and 1 <= out.shape[1] <= 9
+def test_greedy_decode_turns_dropout_off_and_restores_the_mode():
+    torch.manual_seed(0)
+    model = Transformer(20, 20, d_model=32, num_heads=4, num_layers=2, d_ff=64, dropout=0.5)   # in training mode
+    src = torch.randint(3, 20, (16, 6))
+    out = model.greedy_decode(src, bos_id=1, eos_id=2, max_len=9)
+    assert out.shape[0] == 16 and 1 <= out.shape[1] <= 9
     assert model.training                                      # the mode is restored afterwards
+    model.eval()
+    assert torch.equal(out, model.greedy_decode(src, bos_id=1, eos_id=2, max_len=9))   # so dropout was off
+
+
+def test_greedy_decode_agrees_with_the_forward_pass():
+    """Writing token by token picks what the forward pass (tested above) rates highest, also with padding."""
+    model = tiny_model()
+    src = torch.randint(3, 20, (32, 6))
+    src[:16, 4:] = 0                                           # half of the batch ends in padding
+    out = model.greedy_decode(src, bos_id=1, eos_id=2, max_len=9)
+    shifted = torch.cat([torch.full((32, 1), 1), out[:, :-1]], dim=1)     # BOS, then the output moved one place right
+    logits = model(src, shifted)
+    chosen = logits.gather(-1, out.unsqueeze(-1)).squeeze(-1)             # the score of each token that was written
+    assert torch.allclose(chosen, logits.max(dim=-1).values, atol=1e-4)
 
 
 # ------------------------------------------------------------------- training (Section 5)
@@ -213,7 +258,9 @@ def test_learning_rate_schedule():
 
 def test_label_smoothing_rewards_being_a_little_unsure():
     """Section 5.4: with smoothing, the best prediction is not 100% confident."""
-    vocab, right, eps = 10, 3, 0.1
+    from train import smoothed_loss_floor
+
+    vocab, right, eps = 10, 3, 0.2
     target = torch.tensor([[right]])
     smoothed = torch.full((vocab,), eps / vocab)
     smoothed[right] += 1 - eps
@@ -224,6 +271,7 @@ def test_label_smoothing_rewards_being_a_little_unsure():
     entropy = -(smoothed * smoothed.log()).sum()
     assert best.item() == pytest.approx(entropy.item(), abs=1e-5)       # predicting the smoothed target is optimal
     assert too_sure.item() > best.item()
+    assert smoothed_loss_floor(eps, vocab) == pytest.approx(entropy.item(), abs=1e-5)   # the dashed line in the figure
 
 
 def test_loss_ignores_padding():
@@ -235,22 +283,54 @@ def test_loss_ignores_padding():
     assert full.item() == pytest.approx(real_only.item(), abs=1e-6)
 
 
+def test_batches_hold_the_right_answers():
+    """The toy data: digits, end marker, padding; and the target is the copied, reversed or sorted list."""
+    from train import BOS, EOS, PAD, make_batch
+
+    answers = {"copy": list, "reverse": lambda digits: digits[::-1], "sort": sorted}
+    for task, answer in answers.items():
+        src, tgt = make_batch(task, 8, 3, 6, torch.Generator().manual_seed(0))
+        assert src.shape == (8, 7) and tgt.shape == (8, 8)
+        for s, t in zip(src.tolist(), tgt.tolist()):
+            digits = s[:s.index(EOS)]
+            assert 3 <= len(digits) <= 6 and all(3 <= d <= 12 for d in digits)
+            assert s[len(digits) + 1:] == [PAD] * (6 - len(digits))
+            assert t == [BOS] + answer(digits) + [EOS] + [PAD] * (6 - len(digits))
+
+
+class Cheat:
+    """Stands in for a model in the two accuracy tests: its "decoding" returns what it was handed."""
+
+    def __init__(self, outputs):
+        self.outputs = outputs
+
+    def greedy_decode(self, src, bos_id, eos_id, max_len):
+        assert self.outputs.size(1) <= max_len                 # no longer than a real model may answer
+        return self.outputs
+
+
 def test_accuracy_counts_only_completely_right_sequences():
     """The accuracy reported in the README: every token and the end marker must be right."""
     from train import EOS, PAD, evaluate, make_batch
 
-    class Cheat:                                               # a "model" that is handed its outputs
-        def greedy_decode(self, src, bos_id, eos_id, max_len):
-            return self.outputs
-
     _, tgt = make_batch("reverse", 4, 3, 6, torch.Generator().manual_seed(0))
-    outputs = torch.cat([tgt[:, 1:], torch.full((4, 1), 7)], dim=1)     # junk after the end marker is ignored
+    outputs = tgt[:, 1:].clone()                                        # the right answers: digits, end marker, padding
+    assert (outputs == PAD).any()
+    outputs[outputs == PAD] = 7                                         # junk after the end marker is ignored
     outputs[0, 0] = (outputs[0, 0] - 3 + 1) % 10 + 3                    # sequence 0: one wrong digit
-    outputs[1][outputs[1] == EOS] = PAD                                 # sequence 1: never ends
-    cheat = Cheat()
-    cheat.outputs = outputs
+    outputs[1][outputs[1] == EOS] = 7                                   # sequence 1: never ends
     # evaluate() draws the same 4 sequences again from the same seed; 2 of the 4 answers are right.
-    assert evaluate(cheat, "reverse", 4, 3, 6, torch.Generator().manual_seed(0)) == 0.5
+    assert evaluate(Cheat(outputs), "reverse", 4, 3, 6, torch.Generator().manual_seed(0)) == 0.5
+
+
+def test_accuracy_needs_the_end_marker_on_the_longest_lists():
+    """All digits right is not enough: a list of the longest length must still end with the end marker."""
+    from train import evaluate, make_batch
+
+    _, tgt = make_batch("copy", 2, 6, 6, torch.Generator().manual_seed(0))     # two lists of the longest length
+    outputs = tgt[:, 1:].clone()                                               # 6 digits and the end marker
+    outputs[0, -1] = 7                                                         # list 0: a digit where the end marker belongs
+    assert evaluate(Cheat(outputs), "copy", 2, 6, 6, torch.Generator().manual_seed(0)) == 0.5
 
 
 def test_learns_to_copy():

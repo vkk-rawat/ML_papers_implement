@@ -1,0 +1,42 @@
+{
+ "task": "sort",
+ "steps": 3000,
+ "seed": 0,
+ "parameters": 232768,
+ "train_seconds": 266.2,
+ "final_loss": 0.5689,
+ "loss_floor_with_label_smoothing": 0.5372,
+ "exact_match_accuracy": 0.96,
+ "sequence_lengths": [
+  4,
+  10
+ ],
+ "examples": [
+  {
+   "input": "3 5 9 4 9 3",
+   "output": "3 3 4 5 9 9",
+   "expected": "3 3 4 5 9 9"
+  },
+  {
+   "input": "2 4 7 8 9 2 9",
+   "output": "2 2 4 7 8 9 9",
+   "expected": "2 2 4 7 8 9 9"
+  },
+  {
+   "input": "5 8 7 9 6 8 7 9 3 5",
+   "output": "3 5 5 6 7 7 8 8 9 9",
+   "expected": "3 5 5 6 7 7 8 8 9 9"
+  },
+  {
+   "input": "9 6 9 7",
+   "output": "6 7 9 9",
+   "expected": "6 7 9 9"
+  },
+  {
+   "input": "0 4 9 1 4",
+   "output": "0 1 4 4 9",
+   "expected": "0 1 4 4 9"
+  }
+ ],
+ "torch": "2.16.0+cpu"
+}

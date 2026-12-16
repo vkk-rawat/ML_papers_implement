@@ -3,7 +3,7 @@
  "steps": 3000,
  "seed": 0,
  "parameters": 232768,
- "train_seconds": 308.7,
+ "train_seconds": 122.3,
  "final_loss": 0.5581,
  "loss_floor_with_label_smoothing": 0.5372,
  "exact_match_accuracy": 0.993,

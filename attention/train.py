@@ -1,7 +1,7 @@
 """Train the Transformer on a toy sequence-to-sequence task.  Runs on a laptop CPU in a few minutes.
 
     uv run python train.py                 # reverse a sequence of digits (default)
-    uv run python train.py --task sort     # or: copy, sort
+    uv run python train.py --task sort     # or: --task copy
 
 The model is the paper's architecture (transformer.py), only much smaller: 2 layers,
 d_model = 64 and 4 heads, instead of 6 layers, d_model = 512 and 8 heads.
@@ -129,8 +129,9 @@ def main() -> None:
     out = model.greedy_decode(src, BOS, EOS, max_len=tgt.size(1) - 1)
     examples = []
     for s, t, o in zip(src, tgt[:, 1:], out):
-        given, want, got = (" ".join(tokens(x)[:-1]) for x in (s, t, o))
-        print(f"  input {given:<20}  output {got:<20}  {'ok' if got == want else 'WRONG, expected ' + want}")
+        given, want, got = (" ".join(x for x in tokens(ids) if x != "<eos>") for ids in (s, t, o))
+        right = tokens(o) == tokens(t)                               # the same rule as evaluate()
+        print(f"  input {given:<20}  output {got:<20}  {'ok' if right else 'WRONG, expected ' + want}")
         examples.append({"input": given, "output": got, "expected": want})
 
     # One example without padding, for the attention picture.
@@ -148,9 +149,10 @@ def main() -> None:
         plots.plot_attention(attention, tokens(src[0]), tokens(tgt[0, 1:]), out_dir / f"{args.task}_attention.png",
                              args.task),
     ]
+    last_losses = history["loss"][-50:]
     metrics = {
         "task": args.task, "steps": args.steps, "seed": args.seed, "parameters": count_parameters(model),
-        "train_seconds": round(train_seconds, 1), "final_loss": round(sum(history["loss"][-50:]) / 50, 4),
+        "train_seconds": round(train_seconds, 1), "final_loss": round(sum(last_losses) / len(last_losses), 4),
         "loss_floor_with_label_smoothing": round(floor, 4), "exact_match_accuracy": accuracy,
         "sequence_lengths": [min_len, max_len], "examples": examples, "torch": torch.__version__,
     }

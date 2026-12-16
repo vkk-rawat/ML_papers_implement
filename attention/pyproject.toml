@@ -1,0 +1,29 @@
+[project]
+name = "attention-is-all-you-need"
+version = "0.1.0"
+description = "A simple, tested implementation of the Transformer (Vaswani et al., 2017)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.4",
+    "matplotlib",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+# Plain scripts, not an installable package: `uv sync` only installs the dependencies.
+[tool.uv]
+package = false
+
+# CPU-only PyTorch wheels (no GPU is needed for the toy tasks).
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.pytest.ini_options]
+addopts = "-ra"

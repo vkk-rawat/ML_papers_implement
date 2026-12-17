@@ -69,7 +69,7 @@ def quantized_layer(layer: nn.Linear, per_channel: bool):
     """
     weight = layer.weight.detach()
     scale, zero_point = weight_qparams(weight, per_channel)
-    q = quantize(weight, scale, zero_point)                     # int8: this is all that has to be stored
+    q = quantize(weight, scale, zero_point)                     # int8: what gets stored, along with S and Z
     new_layer = copy.deepcopy(layer)
     new_layer.weight.data = dequantize(q, scale, zero_point)    # the real values those integers stand for
     return new_layer, q, scale

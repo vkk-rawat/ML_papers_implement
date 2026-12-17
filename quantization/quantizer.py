@@ -14,7 +14,7 @@ The paper links the two with Equation (1):
 Read it from top to bottom:
 
     choose_qparams    pick S and Z for a range of real values            Sections 2.1 and 3.1
-    quantize          real -> int8: scale, round, shift, clip            Equation (12)
+    quantize          real -> int8: scale, round, shift, clip            Equation (12): quantize, then dequantize
     dequantize        int8 -> real                                       Equation (1)
     weight_qparams    one S and Z for a whole weight matrix, or one per output channel
 """

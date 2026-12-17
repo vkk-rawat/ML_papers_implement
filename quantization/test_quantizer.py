@@ -213,13 +213,14 @@ def test_a_row_of_zeros():
     weight = unequal_matrix()
     weight[3] = 0.0
     scale, zero_point = weight_qparams(weight, per_channel=True)
+    assert (scale > 0).all()                                          # S stays positive, also for the row of zeros
     back = dequantize(quantize(weight, scale, zero_point), scale, zero_point)
     assert torch.isfinite(back).all() and torch.equal(back[3], torch.zeros(30))
     assert (back[4] != 0).any()                                       # its neighbours are quantized as usual
 
 
 def test_the_big_sum_needs_only_integers():
-    """Equations (3), (4) and (9): the matrix product of the real values is S_w S_x times a sum of
+    """Equations (3) and (4): the matrix product of the real values is S_w S_x times a sum of
     products of integers.  A scale per ROW can be taken out of that sum too, because row i of the
     result only uses row i of the weights.  (A scale per column could not.)
     """
@@ -271,6 +272,8 @@ def test_quantized_layer_changes_only_the_weights():
 def test_measure_agrees_with_pytorch_fake_quantization():
     """Recompute every number that measure() reports, with PyTorch's own quantizer for the weights."""
     model = untrained_model()
+    with torch.no_grad():
+        model.hidden.weight[3] *= 0.001                               # a third small row, and this one is in use
     torch.manual_seed(1)
     x, y = torch.rand(300, 784), torch.randint(0, 10, (300,))
     in_use = torch.ones(128, dtype=torch.bool)
@@ -309,7 +312,7 @@ def test_measure_agrees_with_pytorch_fake_quantization():
 
     # The example is built so that each of these numbers can only be right if the code is:
     one, per_row = got[False], got[True]
-    assert one["rows_in_use_rounded_to_zero"] == 1          # rows 0 and 1 are both lost, but row 0 is not in use
+    assert one["rows_in_use_rounded_to_zero"] == 2          # rows 0, 1 and 3 are lost, but row 0 is not in use
     assert per_row["rows_in_use_rounded_to_zero"] == 0
     assert per_row["worst_row_error"] > 3 * per_row["worst_row_error_in_use"]     # the worst row (2) is not in use
     assert one["predictions_changed"] > 0 and per_row["weight_error"] < one["weight_error"]

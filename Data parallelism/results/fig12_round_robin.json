@@ -1,0 +1,81 @@
+{
+ "preset": "small",
+ "settings": {
+  "round_robin": [
+   1,
+   3,
+   5
+  ],
+  "resnet_world_sizes": [
+   2
+  ],
+  "bert_world_sizes": [
+   2
+  ],
+  "threads": 1,
+  "warmup": 3,
+  "iters": 10
+ },
+ "rows": [
+  {
+   "world_size": 2,
+   "model": "resnet18",
+   "groups": 1,
+   "median": 0.30910210000001825,
+   "passes": [
+    0.3326567499898374,
+    0.29855745000531897
+   ]
+  },
+  {
+   "world_size": 2,
+   "model": "resnet18",
+   "groups": 3,
+   "median": 0.2523986000014702,
+   "passes": [
+    0.2710343999933684,
+    0.24864165000326466
+   ]
+  },
+  {
+   "world_size": 2,
+   "model": "resnet18",
+   "groups": 5,
+   "median": 0.25143124999885913,
+   "passes": [
+    0.25224819999129977,
+    0.250890650000656
+   ]
+  },
+  {
+   "world_size": 2,
+   "model": "bert",
+   "groups": 1,
+   "median": 0.40998200001195073,
+   "passes": [
+    0.39143560000229627,
+    0.421232400010922
+   ]
+  },
+  {
+   "world_size": 2,
+   "model": "bert",
+   "groups": 3,
+   "median": 0.3203176499955589,
+   "passes": [
+    0.3142948000022443,
+    0.33998069999506697
+   ]
+  },
+  {
+   "world_size": 2,
+   "model": "bert",
+   "groups": 5,
+   "median": 0.3464068000030238,
+   "passes": [
+    0.32952089999162126,
+    0.34648675001517404
+   ]
+  }
+ ]
+}

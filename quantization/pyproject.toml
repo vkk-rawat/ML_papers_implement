@@ -1,0 +1,31 @@
+[project]
+name = "integer-quantization"
+version = "0.1.0"
+description = "An INT8 quantizer (Jacob et al., 2017) applied to one trained linear layer"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.4",
+    "torchvision",
+    "matplotlib",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+# Plain scripts, not an installable package: `uv sync` only installs the dependencies.
+[tool.uv]
+package = false
+
+# CPU-only PyTorch wheels (no GPU is needed: the network here is tiny).
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
+torchvision = [{ index = "pytorch-cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.pytest.ini_options]
+addopts = "-ra"
